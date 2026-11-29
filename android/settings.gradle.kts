@@ -24,3 +24,5 @@ plugins {
 }
 
 include(":app")
+include(":unityLibrary")
+project(":unityLibrary").projectDir = file("../build/unity_android_export/unityLibrary")

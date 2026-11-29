@@ -12,6 +12,7 @@ import 'widgets/storm_overlay.dart';
 import 'widgets/team_chat_drawer.dart';
 import 'widgets/backup_pack_widget.dart';
 import 'widgets/pulsing_effect.dart';
+import 'virtual_3d_game_screen.dart';
 
 class GameScreen extends StatefulWidget {
   const GameScreen({super.key});
@@ -37,6 +38,10 @@ class _GameScreenState extends State<GameScreen> {
 
     if (me == null || room == null) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+
+    if (state.isVirtualMode) {
+      return const Virtual3dGameScreen();
     }
 
     final myPosition = ll.LatLng(me.lat, me.lng);

@@ -22,6 +22,7 @@ class ZoneConfig {
   final bool randomizeHunters;
   final HunterVisibilityMode hunterVisibility;
   final int? customCutoffZone; // If null, defaults to 2nd to last zone (totalZones - 1)
+  final bool isVirtualMode; // True = Virtual 3D Battle Royale (joystick, no GPS/BLE required)
 
   const ZoneConfig({
     this.initialRadiusMeters = 500.0,
@@ -34,6 +35,7 @@ class ZoneConfig {
     this.randomizeHunters = false,
     this.hunterVisibility = HunterVisibilityMode.visibleUntilZone,
     this.customCutoffZone,
+    this.isVirtualMode = false,
   });
 
   /// The phase at which the Hunter goes stealth/invisible
@@ -77,6 +79,7 @@ class ZoneConfig {
     'randomize_hunters': randomizeHunters,
     'hunter_visibility': hunterVisibility.name,
     'cutoff_zone': customCutoffZone,
+    'is_virtual_mode': isVirtualMode,
   };
 
   factory ZoneConfig.fromJson(Map<String, dynamic> json) => ZoneConfig(
@@ -92,5 +95,6 @@ class ZoneConfig {
         ? HunterVisibilityMode.values.byName(json['hunter_visibility'] as String)
         : HunterVisibilityMode.visibleUntilZone,
     customCutoffZone: (json['cutoff_zone'] as num?)?.toInt(),
+    isVirtualMode: json['is_virtual_mode'] as bool? ?? false,
   );
 }

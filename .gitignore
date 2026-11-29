@@ -49,3 +49,13 @@ app.*.map.json
 *.keystore
 key.properties
 
+# Unity generated folders
+unity_zone_hunter/Library/
+unity_zone_hunter/Temp/
+unity_zone_hunter/Obj/
+unity_zone_hunter/Build/
+unity_zone_hunter/Builds/
+unity_zone_hunter/Logs/
+unity_zone_hunter/UserSettings/
+zonehunter_apk_qr.png
+

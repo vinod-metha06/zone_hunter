@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
@@ -165,8 +166,11 @@ class GameStateProvider extends ChangeNotifier {
   // Capacity & Game Start Limits
   static const int maxLobbyCapacity = 40;
   static const int minPlayersToStart = 2;
+  static const double virtualOriginLat = 12.9716;
+  static const double virtualOriginLng = 77.5946;
 
   // Getters
+  bool get isVirtualMode => room?.zoneConfig.isVirtualMode ?? false;
   bool get isRealtimeConnected => _realtime.isConnected;
   bool get isInGame => room != null && room!.status == GameStatus.active;
   bool get isHost => me != null && room != null && (me!.isHost || me!.id == room!.hostId);
@@ -185,6 +189,7 @@ class GameStateProvider extends ChangeNotifier {
   /// - Minimum 2 active players (non-spectators)
   /// - Minimum 1 Hunter and 1 Shadow (unless randomizeHunters is enabled)
   bool get canStartMatch {
+    if (kDebugMode) return lobbyRoster.isNotEmpty;
     final activePlayers = lobbyRoster.where((p) => !p.isSpectator).toList();
     if (activePlayers.length < minPlayersToStart) return false;
     if (room?.zoneConfig.randomizeHunters == true) return true;
@@ -195,6 +200,9 @@ class GameStateProvider extends ChangeNotifier {
   }
 
   String? get cannotStartReason {
+    if (kDebugMode) {
+      return lobbyRoster.isEmpty ? "Waiting for at least 1 player" : null;
+    }
     final activePlayers = lobbyRoster.where((p) => !p.isSpectator).toList();
     if (activePlayers.length < minPlayersToStart) {
       return "Need minimum 2 players to start (${activePlayers.length}/2)";
@@ -274,29 +282,43 @@ class GameStateProvider extends ChangeNotifier {
     required bool isHost,
     ZoneConfig? customZoneConfig,
   }) async {
-    // 0. Ensure location permission and fetch immediate current position
-    LocationPermission permission = await Geolocator.checkPermission();
-    if (permission == LocationPermission.denied) {
-      permission = await Geolocator.requestPermission();
-    }
+    final config = customZoneConfig ?? const ZoneConfig();
 
     double initialLat = 0.0;
     double initialLng = 0.0;
-    try {
-      final pos = await Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.high,
-        timeLimit: const Duration(seconds: 4),
-      );
-      initialLat = pos.latitude;
-      initialLng = pos.longitude;
-    } catch (_) {
+
+    if (config.isVirtualMode) {
+      // Spawn player at a random position inside the virtual arena
+      final rng = Random();
+      final angle = rng.nextDouble() * 2 * pi;
+      final dist = rng.nextDouble() * (config.initialRadiusMeters * 0.45);
+      final dLat = (dist * cos(angle)) / 111320.0;
+      final dLng = (dist * sin(angle)) / (111320.0 * cos(virtualOriginLat * pi / 180.0));
+      initialLat = virtualOriginLat + dLat;
+      initialLng = virtualOriginLng + dLng;
+    } else {
+      // 0. Ensure location permission and fetch immediate current position
+      LocationPermission permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+
       try {
-        final lastPos = await Geolocator.getLastKnownPosition();
-        if (lastPos != null) {
-          initialLat = lastPos.latitude;
-          initialLng = lastPos.longitude;
-        }
-      } catch (_) {}
+        final pos = await Geolocator.getCurrentPosition(
+          desiredAccuracy: LocationAccuracy.high,
+          timeLimit: const Duration(seconds: 4),
+        );
+        initialLat = pos.latitude;
+        initialLng = pos.longitude;
+      } catch (_) {
+        try {
+          final lastPos = await Geolocator.getLastKnownPosition();
+          if (lastPos != null) {
+            initialLat = lastPos.latitude;
+            initialLng = lastPos.longitude;
+          }
+        } catch (_) {}
+      }
     }
 
     // Clear any stale state before joining
@@ -318,15 +340,14 @@ class GameStateProvider extends ChangeNotifier {
     hasMatchStarted = false;
     lobbyRoster = [myPlayer];
 
-    final config = customZoneConfig ?? const ZoneConfig();
     room = GameRoom(
       id: roomId,
       hostId: isHost ? myPlayer.id : '',
       zoneConfig: config,
       currentRadius: config.initialRadiusMeters,
       targetRadius: config.initialRadiusMeters,
-      centerLat: isHost ? initialLat : 0.0,
-      centerLng: isHost ? initialLng : 0.0,
+      centerLat: config.isVirtualMode ? virtualOriginLat : (isHost ? initialLat : 0.0),
+      centerLng: config.isVirtualMode ? virtualOriginLng : (isHost ? initialLng : 0.0),
     );
 
     // Setup callbacks
@@ -453,17 +474,19 @@ class GameStateProvider extends ChangeNotifier {
       tagsLanded = 0;
       supplementsUsed = 0;
       room?.status = GameStatus.active;
-      _startBluetoothMonitoring();
+      if (!isVirtualMode) {
+        _startBluetoothMonitoring();
+        if (me != null && !me!.isSpectator) {
+          _bleProximity.onProximityUpdated = () {
+            _checkProximities();
+            notifyListeners();
+          };
+          _bleProximity.start(me!.id);
+        }
+      }
       try {
         WakelockPlus.enable();
       } catch (_) {}
-      if (me != null && !me!.isSpectator) {
-        _bleProximity.onProximityUpdated = () {
-          _checkProximities();
-          notifyListeners();
-        };
-        _bleProximity.start(me!.id);
-      }
       _startGameLoop();
       notifyListeners();
     };
@@ -752,7 +775,11 @@ class GameStateProvider extends ChangeNotifier {
     };
 
     await _realtime.joinRoom(roomId: roomId, me: me!);
-    await _startGps();
+    if (!config.isVirtualMode) {
+      await _startGps();
+    } else {
+      _realtime.broadcastLocation(me!);
+    }
     notifyListeners();
   }
 
@@ -994,7 +1021,9 @@ class GameStateProvider extends ChangeNotifier {
     _syncZoneToAll();
     _realtime.broadcastPickupsSync(pickups.map((p) => p.toJson()).toList());
     _realtime.broadcastMatchStarted(roleAssignments: roleAssignments);
-    _startBluetoothMonitoring();
+    if (!isVirtualMode) {
+      _startBluetoothMonitoring();
+    }
     _startGameLoop();
     notifyListeners();
     return true;
@@ -1170,6 +1199,7 @@ class GameStateProvider extends ChangeNotifier {
       'center_lng': room!.centerLng,
       'current_radius': room!.currentRadius,
       'target_radius': room!.targetRadius,
+      'is_virtual_mode': room!.zoneConfig.isVirtualMode,
       'phase_start_time': room!.phaseStartTime?.toIso8601String(),
     });
   }
@@ -1183,9 +1213,47 @@ class GameStateProvider extends ChangeNotifier {
     room!.centerLng = data['center_lng'];
     room!.currentRadius = data['current_radius'];
     room!.targetRadius = data['target_radius'];
+    final syncedVirtual = data['is_virtual_mode'] as bool?;
+    if (syncedVirtual != null && syncedVirtual != room!.zoneConfig.isVirtualMode) {
+      room!.zoneConfig = ZoneConfig(
+        initialRadiusMeters: room!.zoneConfig.initialRadiusMeters,
+        finalRadiusMeters: room!.zoneConfig.finalRadiusMeters,
+        totalZones: room!.zoneConfig.totalZones,
+        waitDuration: room!.zoneConfig.waitDuration,
+        shrinkDuration: room!.zoneConfig.shrinkDuration,
+        baseDamagePerSecond: room!.zoneConfig.baseDamagePerSecond,
+        hunterCount: room!.zoneConfig.hunterCount,
+        randomizeHunters: room!.zoneConfig.randomizeHunters,
+        hunterVisibility: room!.zoneConfig.hunterVisibility,
+        customCutoffZone: room!.zoneConfig.customCutoffZone,
+        isVirtualMode: syncedVirtual,
+      );
+      if (syncedVirtual && me != null) {
+        // Place joining player inside the virtual arena
+        final rng = Random();
+        final angle = rng.nextDouble() * 2 * pi;
+        final dist = rng.nextDouble() * (room!.zoneConfig.initialRadiusMeters * 0.45);
+        me!.lat = virtualOriginLat + (dist * cos(angle)) / 111320.0;
+        me!.lng = virtualOriginLng +
+            (dist * sin(angle)) / (111320.0 * cos(virtualOriginLat * pi / 180.0));
+      }
+    }
     if (data['phase_start_time'] != null) {
       room!.phaseStartTime = DateTime.parse(data['phase_start_time']);
     }
+    notifyListeners();
+  }
+
+  /// Moves the player inside the Virtual 3D Arena using meter deltas from joystick
+  void moveVirtualPlayerByMeters(double dxEastMeters, double dzSouthMeters) {
+    if (me == null || !me!.isAlive || !isVirtualMode) return;
+    final dLat = -dzSouthMeters / 111320.0;
+    final dLng = dxEastMeters / (111320.0 * cos(virtualOriginLat * pi / 180.0));
+    me!.lat += dLat;
+    me!.lng += dLng;
+    _checkPickups();
+    _checkProximities();
+    _broadcastLocationIfNeeded();
     notifyListeners();
   }
 
@@ -1594,6 +1662,40 @@ class GameStateProvider extends ChangeNotifier {
     return true;
   }
 
+  /// Fires MK14 DMR in Virtual 3D Mode; applies damage if an opponent was hit
+  void fireMk14AtOpponent(String? targetPlayerId, {int damage = 35}) {
+    if (me == null || !me!.isAlive) return;
+    HapticFeedback.lightImpact();
+    SoundEffectsService().playTagHit();
+
+    if (targetPlayerId == null || !otherPlayers.containsKey(targetPlayerId)) {
+      return;
+    }
+
+    final target = otherPlayers[targetPlayerId]!;
+    if (!target.isAlive) return;
+
+    _realtime.broadcastHunterShot(
+      shooterId: me!.id,
+      targetHunterId: target.id,
+      damage: damage,
+    );
+
+    target.hp = (target.hp - damage).clamp(0, 100);
+    if (target.hp <= 0) {
+      target.status = PlayerStatus.eliminated;
+      tagsLanded++;
+    }
+    addFeedEvent(
+      "🎯 ${me!.nickname} hit ${target.nickname} with MK14 (-$damage HP)!",
+      Icons.gps_fixed,
+      Colors.amberAccent,
+    );
+
+    _checkWinConditions();
+    notifyListeners();
+  }
+
   void _handleSelfTagged({String? hunterName}) {
     if (me == null) return;
 
@@ -1663,7 +1765,7 @@ class GameStateProvider extends ChangeNotifier {
     }
 
     // Condition 1: Hunter eliminates all shadows
-    if (aliveShadowsCount == 0) {
+    if (aliveShadowsCount == 0 && shadowCount > 0) {
       room!.status = GameStatus.finished;
       room!.winningTeam = 'HUNTER';
       _gameLoopTimer?.cancel();

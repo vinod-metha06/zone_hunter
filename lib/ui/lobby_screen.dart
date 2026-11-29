@@ -87,6 +87,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
   int _hunterCount = 1;
   bool _randomizeHunters = false;
   HunterVisibilityMode _hunterVisibility = HunterVisibilityMode.visibleUntilZone;
+  bool _isVirtualMode = false;
 
   String _generateRandomCode() {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -166,6 +167,35 @@ class _LobbyScreenState extends State<LobbyScreen> {
                         ),
                       ],
                     ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            // Game Mode Selector (Real-World GPS vs Virtual 3D World)
+            _buildCard(
+              title: "GAME MODE",
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _buildModeCard(
+                      isVirtual: false,
+                      title: "REAL GPS",
+                      subtitle: "Outdoor · BLE 1m",
+                      icon: Icons.public,
+                      color: Colors.cyanAccent,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _buildModeCard(
+                      isVirtual: true,
+                      title: "3D VIRTUAL",
+                      subtitle: "Play anywhere · 3D",
+                      icon: Icons.view_in_ar,
+                      color: Colors.purpleAccent,
+                    ),
                   ),
                 ],
               ),
@@ -399,6 +429,48 @@ class _LobbyScreenState extends State<LobbyScreen> {
     );
   }
 
+  Widget _buildModeCard({
+    required bool isVirtual,
+    required String title,
+    required String subtitle,
+    required IconData icon,
+    required Color color,
+  }) {
+    final isSelected = _isVirtualMode == isVirtual;
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        setState(() => _isVirtualMode = isVirtual);
+      },
+      child: AnimatedScale(
+        scale: isSelected ? 1.02 : 0.98,
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutBack,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: isSelected ? color.withOpacity(0.18) : Colors.white.withOpacity(0.04),
+            border: Border.all(
+              color: isSelected ? color : Colors.white24,
+              width: isSelected ? 2 : 1,
+            ),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(
+            children: [
+              Icon(icon, color: isSelected ? color : Colors.white54, size: 28),
+              const SizedBox(height: 6),
+              Text(title, style: TextStyle(color: isSelected ? color : Colors.white, fontWeight: FontWeight.bold, fontSize: 12)),
+              const SizedBox(height: 2),
+              Text(subtitle, style: const TextStyle(color: Colors.white38, fontSize: 10), textAlign: TextAlign.center),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildRoleButton({
     required PlayerRole role,
     required String title,
@@ -496,13 +568,15 @@ class _LobbyScreenState extends State<LobbyScreen> {
   void _joinLobby() async {
     setState(() => _isLoading = true);
 
-    // 1. Enforce Bluetooth Enabled Check Before Entering Lobby
-    final isBtOn = await BluetoothGuardian().isBluetoothEnabled();
-    if (!isBtOn) {
-      setState(() => _isLoading = false);
-      if (!mounted) return;
-      _showBluetoothRequiredDialog();
-      return;
+    // 1. Enforce Bluetooth Enabled Check Before Entering Lobby (Real-World GPS Mode only)
+    if (!_isVirtualMode) {
+      final isBtOn = await BluetoothGuardian().isBluetoothEnabled();
+      if (!isBtOn) {
+        setState(() => _isLoading = false);
+        if (!mounted) return;
+        _showBluetoothRequiredDialog();
+        return;
+      }
     }
 
     final provider = context.read<GameStateProvider>();
@@ -515,6 +589,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
       hunterCount: _hunterCount,
       randomizeHunters: _randomizeHunters,
       hunterVisibility: _hunterVisibility,
+      isVirtualMode: _isVirtualMode,
     );
 
     try {
